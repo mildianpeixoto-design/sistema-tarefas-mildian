@@ -1,4 +1,4 @@
-/* Service Worker - BUILD: 20261125-02 */
+/* Service Worker - BUILD: 20261130-02 */
 
 self.addEventListener('install', () => {
   self.skipWaiting();
