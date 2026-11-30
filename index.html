@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261130-04';
+var BUILD='20261130-07';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -1620,9 +1620,15 @@ function initApp(){
           if(outMs>inMs&&inMs<=now) total+=(outMs-inMs)/1000;
         });
         // Sessão ativa (clock-in sem clock-out)
+        // Para datas passadas: cap em 23:59:59 daquele dia (evita valor crescendo indefinidamente)
         if(log.activeStart){
           const activeMs=log.activeStart.toMillis();
-          if(activeMs<=now) total+=(now-activeMs)/1000;
+          if(activeMs<=now){
+            const capMs=dateKey<dstr(new Date())
+              ?new Date(dateKey+'T23:59:59').getTime()
+              :now;
+            if(capMs>activeMs) total+=(capMs-activeMs)/1000;
+          }
         }
         agg[dateKey]=(agg[dateKey]||0)+total;
       });
@@ -1749,7 +1755,18 @@ function subscribeToday(){
     // no servidor. Isso faria o botão piscar "Iniciar → Encerrar" sozinho.
     const updated={};
     snap.forEach(d=>{
-      const data=d.data();
+      let data=d.data();
+      // Finaliza sessão com servidor quando clockOutAt chegar confirmado
+      if(data.clockOutAt&&data.activeStart&&!d.metadata.hasPendingWrites){
+        const finSession={in:data.activeStart,out:data.clockOutAt};
+        d.ref.update({
+          sessions:firebase.firestore.FieldValue.arrayUnion(finSession),
+          activeStart:del(),
+          clockOutAt:del()
+        }).catch(err=>console.warn('finalize clockOut:',err));
+        // Estado local otimista: já aplica o resultado final
+        data={...data,sessions:[...(data.sessions||[]),finSession],activeStart:null,clockOutAt:null};
+      }
       updated[data.uid] = d.metadata.hasPendingWrites
         ? (state.logsToday[data.uid] || data)  // mantém estado otimista local
         : data;                                  // usa dado confirmado pelo servidor
@@ -2658,14 +2675,12 @@ setInterval(()=>{
         }).catch(err=>console.warn('Auto-close timer virada de dia:',err));
       }
     });
-    // Fecha o ponto (timeLogs) se estiver aberto na virada do dia
+    // Fecha o ponto (timeLogs) se estiver aberto na virada do dia (cap em 23:59:59 do dia anterior)
     const _myLog=state.logsToday[currentUser.uid];
     if(_myLog&&_myLog.activeStart){
-      const _cs=parseInt(localStorage.getItem('_clockStart_'+currentUser.uid)||'0');
-      const _ce=_cs>0?(Date.now()-_cs):(Date.now()-_myLog.activeStart.toMillis());
-      const _cOut=firebase.firestore.Timestamp.fromMillis(Math.min(Date.now(),_myLog.activeStart.toMillis()+Math.max(0,_ce)));
+      const _eod=firebase.firestore.Timestamp.fromMillis(new Date(prevDate+'T23:59:59').getTime());
       db.collection('timeLogs').doc(`${prevDate}_${currentUser.uid}`).update({
-        sessions:firebase.firestore.FieldValue.arrayUnion({in:_myLog.activeStart,out:_cOut}),
+        sessions:firebase.firestore.FieldValue.arrayUnion({in:_myLog.activeStart,out:_eod}),
         activeStart:del()
       }).catch(err=>console.warn('Auto-close ponto virada de dia:',err));
       localStorage.removeItem('_clockStart_'+currentUser.uid);
@@ -2869,6 +2884,7 @@ function toggleConcluidas(){
 
 /* ====================== Banco de Horas ====================== */
 var _bancoHorasAberto=true;
+var _bancoHorasFiltroAnomalia=false;
 /* ===== Feriados Nacionais Brasileiros ===== */
 function _getEaster(year){
   const a=year%19,b=Math.floor(year/100),c=year%100;
@@ -2921,10 +2937,13 @@ function renderBancoHoras(){
   }
   let totalKnownS=0,hasPending=false;
   const rowsData=days.map(date=>{
-    const pontoS=state.bancoHorasPonto[date]||0;   // horas do ponto (fonte principal)
+    const entries=state.bancoHoras.filter(e=>e.date===date);
+    // ponto_override: sobrepõe o timeLogs se existir
+    const pontoOverride=entries.find(e=>e.tipo==='ponto_override');
+    const pontoRaw=state.bancoHorasPonto[date]||0;
+    const pontoS=pontoOverride!=null?pontoOverride.horasSegundos:pontoRaw; // horas do ponto (fonte principal)
     const tarefaS=state.bancoHorasOccs[date]||0;    // horas dos timers de tarefa (informativo)
     const difS=Math.max(0,pontoS-tarefaS);           // diferença: tempo no ponto mas fora de tarefa
-    const entries=state.bancoHoras.filter(e=>e.date===date);
     const ausencia=entries.find(e=>e.tipo==='ausencia_justificada'||e.tipo==='ausencia_nao_justificada');
     const manuais=entries.filter(e=>e.tipo==='horas_manual');
     const manualS=manuais.reduce((sum,e)=>sum+(e.horasSegundos||0),0);
@@ -2945,7 +2964,7 @@ function renderBancoHoras(){
       status='hoje';
     }
     if(saldoS!==null) totalKnownS+=saldoS;
-    return {date,pontoS,tarefaS,difS,manualS,totalS,saldoS,status,ausencia,manuais,toleranciaAplicada};
+    return {date,pontoS,pontoRaw,pontoOverride,tarefaS,difS,manualS,totalS,saldoS,status,ausencia,manuais,toleranciaAplicada};
   });
   // Acertos de saldo globais (tipo:'acerto_saldo')
   const acertoEntries=state.bancoHoras.filter(e=>e.tipo==='acerto_saldo');
@@ -2953,7 +2972,10 @@ function renderBancoHoras(){
   totalKnownS+=acertoTotalS;
 
   let runS=0;
-  const trs=rowsData.map(r=>{
+  // Anomalia: ponto registrado acima de meta + 1h (sem override aplicado)
+  const anomalias=rowsData.filter(r=>r.pontoRaw>(BANCO_META_S+3600)&&!r.pontoOverride&&!r.ausencia);
+  const rowsToShow=_bancoHorasFiltroAnomalia?anomalias:rowsData;
+  const trs=rowsToShow.map(r=>{
     if(r.saldoS!==null) runS+=r.saldoS;
     const saldoDia=saldoHtml(r.saldoS);
     const saldoAcum=r.saldoS!==null?saldoHtml(runS):'<span class="muted">—</span>';
@@ -2962,7 +2984,10 @@ function renderBancoHoras(){
     else if(r.status==='ausencia_nao_justificada') trabCell='<span style="color:#dc2626;">Ausente (não justificada)</span>';
     else if(r.totalS>0){
       const parts=[];
-      if(r.pontoS>0) parts.push(`<strong>${fmtHM(r.pontoS)}</strong> <span class="muted" style="font-size:.77rem;">(ponto)</span>`);
+      if(r.pontoS>0){
+        const overrideTag=r.pontoOverride?` <span style="background:#fef3c7;color:#92400e;border-radius:3px;padding:0 4px;font-size:.7rem;" title="Ponto corrigido manualmente (original: ${fmtHM(r.pontoRaw)})">✏️ corrigido</span>`:'';
+        parts.push(`<strong>${fmtHM(r.pontoS)}</strong> <span class="muted" style="font-size:.77rem;">(ponto)</span>${overrideTag}`);
+      }
       if(r.tarefaS>0) parts.push(`<span style="color:#0369a1;font-size:.77rem;">⏱ ${fmtHM(r.tarefaS)} em tarefas</span>`);
       if(r.difS>0) parts.push(`<span style="color:#78716c;font-size:.77rem;">≈ ${fmtHM(r.difS)} fora de tarefa</span>`);
       if(r.manualS>0) parts.push(`<span style="color:#7c3aed;">+${fmtHM(r.manualS)} combinado</span>`);
@@ -2986,6 +3011,12 @@ function renderBancoHoras(){
     }
     const manualEntries=r.manuais.length?r.manuais.map(e=>`<div style="font-size:.77rem;color:#7c3aed;margin-top:2px;">📌 ${fmtHM(e.horasSegundos||0)}${e.observacao?' — '+esc(e.observacao):''} <button class="icon-btn" style="font-size:.7rem;" onclick="excluirBancoEntry('${e.id}')">✕</button></div>`).join(''):'';
     const manualBtn=r.status!=='ausencia_justificada'?`<button class="icon-btn" style="font-size:.72rem;color:#7c3aed;margin-top:3px;" onclick="toggleBancoManual('${r.date}')">+ Horas combinadas</button>`:'';
+    // Botão corrigir ponto (disponível quando há ponto registrado)
+    const corrigirBtn=(r.pontoRaw>0||r.pontoOverride)?`<button class="icon-btn" style="font-size:.72rem;color:#92400e;margin-top:2px;" onclick="toggleBancoPontoOverride('${r.date}')">${r.pontoOverride?'✏️ Editar correção':'🔧 Corrigir ponto'}</button>`:'';
+    const overrideEntry=r.pontoOverride?`<div style="font-size:.77rem;color:#92400e;margin-top:2px;">🔧 Ponto corrigido para ${fmtHM(r.pontoOverride.horasSegundos||0)}${r.pontoOverride.observacao?' — '+esc(r.pontoOverride.observacao):''} <button class="icon-btn" style="font-size:.7rem;" onclick="excluirBancoEntry('${r.pontoOverride.id}')">↺ Reverter</button></div>`:'';
+    // Valor pré-preenchido no form de override
+    const ovH=r.pontoOverride?Math.floor((r.pontoOverride.horasSegundos||0)/3600):Math.floor(r.pontoRaw/3600);
+    const ovM=r.pontoOverride?Math.floor(((r.pontoOverride.horasSegundos||0)%3600)/60):Math.floor((r.pontoRaw%3600)/60);
     const rowClass=r.status==='pendente'?'banco-pendente':r.status==='hoje'?'banco-hoje':'';
     return `<tr class="${rowClass}">
       <td style="font-size:.84rem;white-space:nowrap;">${diaBR(r.date)}</td>
@@ -2994,7 +3025,8 @@ function renderBancoHoras(){
       <td style="text-align:right;">${saldoDia}</td>
       <td style="text-align:right;">${saldoAcum}</td>
       <td>
-        <div style="display:flex;flex-direction:column;gap:2px;">${acoes}${manualBtn}</div>
+        <div style="display:flex;flex-direction:column;gap:2px;">${acoes}${manualBtn}${corrigirBtn}</div>
+        ${overrideEntry}
         <div id="banco-manual-${r.date}" style="display:none;margin-top:6px;padding:8px;background:var(--bg2);border-radius:6px;">
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:5px;">
             <input type="number" id="bh-h-${r.date}" min="0" max="12" value="0" style="width:44px;padding:3px;border:1px solid var(--border);border-radius:4px;font-size:.83rem;"> h
@@ -3006,6 +3038,19 @@ function renderBancoHoras(){
             <button class="icon-btn" style="font-size:.78rem;" onclick="toggleBancoManual('${r.date}')">Cancelar</button>
           </div>
           ${manualEntries}
+        </div>
+        <div id="banco-override-${r.date}" style="display:none;margin-top:6px;padding:8px;background:#fefce8;border:1px solid #ca8a04;border-radius:6px;">
+          <div style="font-size:.8rem;font-weight:600;color:#92400e;margin-bottom:6px;">🔧 Corrigir ponto — ${diaBR(r.date)}</div>
+          <div style="font-size:.75rem;color:#78716c;margin-bottom:5px;">Original do timeLogs: <strong>${fmtHM(r.pontoRaw)}</strong>. Informe o valor correto:</div>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:5px;">
+            <input type="number" id="bh-ov-h-${r.date}" min="0" max="24" value="${ovH}" style="width:44px;padding:3px;border:1px solid #ca8a04;border-radius:4px;font-size:.83rem;"> h
+            <input type="number" id="bh-ov-m-${r.date}" min="0" max="59" value="${ovM}" style="width:44px;padding:3px;border:1px solid #ca8a04;border-radius:4px;font-size:.83rem;"> min
+          </div>
+          <input type="text" id="bh-ov-obs-${r.date}" placeholder="Motivo da correção (obrigatório)" style="width:100%;padding:4px 6px;border:1px solid #ca8a04;border-radius:4px;font-size:.81rem;box-sizing:border-box;margin-bottom:5px;">
+          <div style="display:flex;gap:6px;">
+            <button class="btn" style="font-size:.78rem;padding:3px 10px;background:#fef3c7;border-color:#ca8a04;color:#92400e;" onclick="confirmarPontoOverride('${r.date}','${r.pontoOverride?r.pontoOverride.id:''}')">✓ Salvar correção</button>
+            <button class="icon-btn" style="font-size:.78rem;" onclick="toggleBancoPontoOverride('${r.date}')">Cancelar</button>
+          </div>
         </div>
       </td>
     </tr>`;
@@ -3040,8 +3085,9 @@ function renderBancoHoras(){
     </div>
     ${_bancoHorasAberto?`
     <div style="font-size:.77rem;color:var(--text2);margin:8px 0 6px;">Início: ${fmtDateBR(BANCO_START)} · Saldo acumulado considera apenas dias já classificados · Tolerância: ±10min (CLT art. 58)</div>
-    <div style="margin-bottom:10px;">
+    <div style="margin-bottom:10px;display:flex;gap:7px;flex-wrap:wrap;">
       <button class="btn" style="font-size:.78rem;padding:3px 10px;background:#fefce8;border-color:#ca8a04;color:#92400e;" onclick="toggleAcertoSaldo()">⚖️ Acerto de saldo</button>
+      <button id="btnAnomaliaFiltro" class="btn" style="font-size:.78rem;padding:3px 10px;${_bancoHorasFiltroAnomalia?'background:#fee2e2;border-color:#dc2626;color:#dc2626;':'background:#fff7ed;border-color:#ea580c;color:#ea580c;'}" onclick="toggleBancoFiltroAnomalia()">⚠️ ${_bancoHorasFiltroAnomalia?'Mostrando anomalias':'Ver anomalias de ponto'}${anomalias.length?` (${anomalias.length})`:'  ✓'}</button>
     </div>
     <div id="banco-acerto-form" style="display:none;margin-bottom:10px;padding:10px;background:#fefce8;border:1px solid #ca8a04;border-radius:8px;">
       <div style="font-weight:600;font-size:.85rem;color:#92400e;margin-bottom:8px;">⚖️ Lançar acerto de saldo</div>
@@ -3078,6 +3124,10 @@ function toggleBancoHoras(){
   _bancoHorasAberto=!_bancoHorasAberto;
   renderBancoHoras();
 }
+function toggleBancoFiltroAnomalia(){
+  _bancoHorasFiltroAnomalia=!_bancoHorasFiltroAnomalia;
+  renderBancoHoras();
+}
 function marcarBancoAusencia(date,tipo){
   // remove entrada anterior da mesma data se existir
   const prev=state.bancoHoras.find(e=>e.date===date&&(e.tipo==='ausencia_justificada'||e.tipo==='ausencia_nao_justificada'));
@@ -3101,6 +3151,25 @@ function confirmarBancoManual(date){
 }
 function excluirBancoEntry(id){
   db.collection('bancoHoras').doc(id).delete().catch(err=>alert('Erro: '+err.message));
+}
+function toggleBancoPontoOverride(date){
+  const el=document.getElementById('banco-override-'+date);
+  if(el) el.style.display=el.style.display==='none'?'block':'none';
+}
+async function confirmarPontoOverride(date,existingId){
+  const h=parseInt(document.getElementById('bh-ov-h-'+date).value)||0;
+  const m=parseInt(document.getElementById('bh-ov-m-'+date).value)||0;
+  const obs=(document.getElementById('bh-ov-obs-'+date).value||'').trim();
+  if(!obs){showToast('Informe o motivo da correção','error');return;}
+  const s=h*3600+m*60;
+  // Remove override anterior se existir
+  if(existingId) await db.collection('bancoHoras').doc(existingId).delete();
+  await db.collection('bancoHoras').add({
+    date,tipo:'ponto_override',horasSegundos:s,observacao:obs,
+    registradoPor:currentUser.uid,criadoEm:ts()
+  });
+  showToast('✅ Ponto corrigido!','success');
+  toggleBancoPontoOverride(date);
 }
 function toggleAcertoSaldo(){
   const el=document.getElementById('banco-acerto-form');
@@ -3750,17 +3819,14 @@ function toggleClock(){
   window._clockPending=true;
   if(log&&log.activeStart){
     const prevLog=state.logsToday[uid];
-    // Calcula elapsed usando tempo de início salvo no cliente (independe do relógio do PC)
-    const clientStartMs=parseInt(localStorage.getItem('_clockStart_'+uid)||'0');
-    const elapsedMs=clientStartMs>0?(Date.now()-clientStartMs):(Date.now()-log.activeStart.toMillis());
-    // Cap em "agora": nunca deixar sessão terminar no futuro por skew de relógio
-    const outTs=firebase.firestore.Timestamp.fromMillis(Math.min(Date.now(),log.activeStart.toMillis()+Math.max(0,elapsedMs)));
-    // Atualização otimista: fecha sessão imediatamente na UI
-    state.logsToday[uid]={...prevLog, sessions:[...(prevLog.sessions||[]),{in:prevLog.activeStart,out:outTs}], activeStart:null};
+    // Atualização otimista: fecha sessão imediatamente na UI (com timestamp local como preview)
+    const previewOut=firebase.firestore.Timestamp.fromMillis(Date.now());
+    state.logsToday[uid]={...prevLog, sessions:[...(prevLog.sessions||[]),{in:prevLog.activeStart,out:previewOut}], activeStart:null};
     renderPonto(); renderQuickBar();
+    // Clock-out usa serverTimestamp — imune ao relógio do PC da colaboradora
+    // Mantém activeStart: o listener detecta clockOutAt+activeStart e finaliza com ambos os timestamps do servidor
     ref.update({
-      sessions: firebase.firestore.FieldValue.arrayUnion({in:log.activeStart, out:outTs}),
-      activeStart: del()
+      clockOutAt: firebase.firestore.FieldValue.serverTimestamp()
     }).then(()=>{ window._clockPending=false; localStorage.removeItem('_clockStart_'+uid); renderQuickBar(); })
       .catch(err=>{ state.logsToday[uid]=prevLog; renderPonto(); renderQuickBar(); window._clockPending=false; alert('Erro ao encerrar expediente: '+err.message); });
   }else{
@@ -3770,6 +3836,18 @@ function toggleClock(){
     // Atualização otimista: inicia sessão imediatamente na UI
     state.logsToday[uid]={date:ds, uid, activeStart:nowTs, sessions:(prevLog?.sessions||[])};
     renderPonto(); renderQuickBar();
+    // Fecha activeStart de dias anteriores que ficaram abertos (evita acúmulo infinito no banco de horas)
+    const yesterday=dstr(new Date(Date.now()-86400000));
+    db.collection('timeLogs').doc(`${yesterday}_${uid}`).get().then(prevDoc=>{
+      if(prevDoc.exists&&prevDoc.data().activeStart&&!prevDoc.data().clockOutAt){
+        const prevActive=prevDoc.data().activeStart;
+        const eod=firebase.firestore.Timestamp.fromMillis(new Date(yesterday+'T23:59:59').getTime());
+        prevDoc.ref.update({
+          sessions:firebase.firestore.FieldValue.arrayUnion({in:prevActive,out:eod}),
+          activeStart:del()
+        }).catch(err=>console.warn('Auto-close dia anterior:',err));
+      }
+    }).catch(()=>{});
     // activeStart no Firestore usa horário do servidor (imune a relógio errado)
     ref.set({date:ds, uid, activeStart:firebase.firestore.FieldValue.serverTimestamp()},{merge:true})
       .then(()=>{ window._clockPending=false; renderQuickBar(); })
