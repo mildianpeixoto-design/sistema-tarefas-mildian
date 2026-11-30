@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261130-07';
+var BUILD='20261130-08';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -3590,48 +3590,108 @@ function removerDaMeta(clientId, vendaIdx, tipo){
 function registrarNovaVenda(clientId){
   const client=state.clients.find(c=>c.id===clientId);
   if(!client){ showToast('Cliente não encontrado','error'); return; }
+  _nvProdutos=[{plano:'',valor:'',pct:'',proposta:''}];
   const today=new Date().toISOString().slice(0,10);
   const overlay=document.createElement('div');
   overlay.className='meta-modal-overlay';
   overlay.id='novaVendaOverlay';
   overlay.addEventListener('click',e=>{ if(e.target===overlay) overlay.remove(); });
   overlay.innerHTML=`
-    <div class="meta-modal" style="max-width:460px;">
+    <div class="meta-modal" style="max-width:520px;">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px;">
-        <h2>💰 Nova venda — ${esc(client.nome)}</h2>
+        <h2 style="margin:0;font-size:1.05rem;">💰 Nova venda — ${esc(client.nome)}</h2>
         <button class="icon-btn" onclick="document.getElementById('novaVendaOverlay').remove()">✕</button>
       </div>
-      <div class="form-grid" style="gap:10px;">
-        <div class="full"><label>Plano / Produto</label><input id="nvPlano" type="text" placeholder="Ex: Vida Sênior, Odonto Família…"></div>
-        <div><label>Valor mensal (R$)</label><input id="nvValor" type="text" placeholder="0,00" inputmode="numeric" oninput="maskBRL(this)"></div>
-        <div><label>% Angariação</label><input id="nvPct" type="number" min="0" max="100" step="0.01" placeholder="0"></div>
-        <div><label>Nº Proposta</label><input id="nvProposta" type="text" placeholder="Número da proposta"></div>
-        <div><label>Data</label><input id="nvData" type="date" value="${today}"></div>
+      <div id="nvProdutosWrap"></div>
+      <button class="btn" style="margin-bottom:14px;font-size:.85rem;" onclick="nvAddProduto()">➕ Adicionar produto</button>
+      <div style="display:flex;align-items:center;gap:16px;margin-bottom:14px;flex-wrap:wrap;">
+        <div><label style="font-size:.8rem;display:block;margin-bottom:2px;">Data da venda</label><input id="nvData" type="date" value="${today}" style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:.9rem;"></div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span style="font-size:.85rem;color:var(--text2);">Total:</span>
+          <span id="nvTotal" style="font-weight:700;font-size:1.1rem;color:var(--green);">R$ 0,00</span>
+        </div>
       </div>
-      <div style="margin-top:16px;display:flex;gap:10px;justify-content:flex-end;">
+      <div style="display:flex;gap:10px;justify-content:flex-end;">
         <button class="btn" onclick="document.getElementById('novaVendaOverlay').remove()">Cancelar</button>
         <button class="btn btn-primary" onclick="saveNovaVenda('${clientId}')">💾 Salvar venda</button>
       </div>
     </div>`;
   document.body.appendChild(overlay);
+  nvRenderProdutos();
+}
+function nvRenderProdutos(){
+  const wrap=document.getElementById('nvProdutosWrap');
+  if(!wrap) return;
+  wrap.innerHTML=_nvProdutos.map((p,i)=>`
+    <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;position:relative;">
+      ${_nvProdutos.length>1?`<button class="icon-btn" title="Remover" style="position:absolute;top:6px;right:6px;font-size:11px;width:20px;height:20px;" onclick="nvRemoveProduto(${i})">✕</button>`:''}
+      <div class="form-grid" style="gap:8px;">
+        <div class="full"><label style="font-size:.8rem;">Plano / Produto</label><input type="text" placeholder="Ex: Vida Sênior, Odonto Família…" value="${esc(p.plano)}" oninput="nvUpdate(${i},'plano',this.value)"></div>
+        <div><label style="font-size:.8rem;">Valor mensal (R$)</label><input type="text" placeholder="0,00" inputmode="numeric" value="${p.valor}" oninput="maskBRL(this);nvUpdate(${i},'valor',this.value)"></div>
+        <div><label style="font-size:.8rem;">% Angariação</label><input type="number" min="0" max="100" step="0.01" placeholder="0" value="${p.pct}" oninput="nvUpdate(${i},'pct',this.value)"></div>
+        <div><label style="font-size:.8rem;">Nº Proposta</label><input type="text" placeholder="Número" value="${esc(p.proposta)}" oninput="nvUpdate(${i},'proposta',this.value)"></div>
+      </div>
+    </div>`).join('');
+  nvUpdateTotal();
+}
+function nvUpdate(i,field,val){
+  if(_nvProdutos[i]) _nvProdutos[i][field]=val;
+  nvUpdateTotal();
+}
+function nvUpdateTotal(){
+  const total=_nvProdutos.reduce((s,p)=>s+parseBRL(p.valor||''),0);
+  const el=document.getElementById('nvTotal');
+  if(el) el.textContent=fmtBRL(total);
+}
+function nvAddProduto(){
+  _nvProdutos.push({plano:'',valor:'',pct:'',proposta:''});
+  nvRenderProdutos();
+}
+function nvRemoveProduto(i){
+  _nvProdutos.splice(i,1);
+  nvRenderProdutos();
 }
 function saveNovaVenda(clientId){
-  const plano=(document.getElementById('nvPlano')?.value||'').trim();
-  const valorPlano=parseBRL(document.getElementById('nvValor')?.value||'');
-  const percentAngariacao=parseFloat(document.getElementById('nvPct')?.value)||0;
-  const valorAngariacao=parseFloat((valorPlano*percentAngariacao/100).toFixed(2));
-  const numeroProposta=(document.getElementById('nvProposta')?.value||'').trim();
   const dataStr=document.getElementById('nvData')?.value||new Date().toISOString().slice(0,10);
-  if(!plano){ showToast('Informe o nome do plano/produto','error'); return; }
-  if(!valorPlano){ showToast('Informe o valor mensal','error'); return; }
   const client=state.clients.find(c=>c.id===clientId);
   if(!client){ showToast('Cliente não encontrado','error'); return; }
+  // Filtra e valida produtos
+  const validos=_nvProdutos.filter(p=>p.plano.trim());
+  if(!validos.length){ showToast('Informe o nome de pelo menos um plano/produto','error'); return; }
+  const semValor=validos.find(p=>!parseBRL(p.valor||''));
+  if(semValor){ showToast(`Informe o valor mensal de "${semValor.plano}"`, 'error'); return; }
   const dataTs=firebase.firestore.Timestamp.fromDate(new Date(dataStr+'T12:00:00'));
-  const novaVenda={plano,valorPlano,percentAngariacao,valorAngariacao,numeroProposta,data:dataTs,angariacacaoPaga:false};
+  // Monta array de produtos com cálculos individuais
+  const produtosData=validos.map(p=>({
+    plano:p.plano.trim(),
+    valorPlano:parseBRL(p.valor),
+    percentAngariacao:parseFloat(p.pct)||0,
+    valorAngariacao:parseFloat((parseBRL(p.valor)*(parseFloat(p.pct)||0)/100).toFixed(2)),
+    numeroProposta:p.proposta.trim()
+  }));
+  const totalValorPlano=produtosData.reduce((s,p)=>s+p.valorPlano,0);
+  const totalAngariacao=produtosData.reduce((s,p)=>s+p.valorAngariacao,0);
+  const todasPropostas=produtosData.map(p=>p.numeroProposta).filter(Boolean).join(', ');
+  // Label para exibição na meta: nome do primeiro produto + "e mais N" se tiver vários
+  const planoLabel=produtosData.length===1
+    ?produtosData[0].plano
+    :`${produtosData[0].plano} + mais ${produtosData.length-1}`;
+  // Entrada única agrupando todos os produtos
+  const novaVenda={
+    plano:planoLabel,
+    valorPlano:totalValorPlano,
+    percentAngariacao:0,
+    valorAngariacao:totalAngariacao,
+    numeroProposta:todasPropostas,
+    data:dataTs,
+    angariacacaoPaga:false,
+    ...(produtosData.length>1?{produtos:produtosData}:{})
+  };
   const vendas=[...(client.vendasAdicionais||[]),novaVenda];
-  const novaCob={plano,valorPlano,percentCarteira:0,valorCarteira:0,capitalSegurado:0,sinistrosPagos:0};
-  const cobs=Array.isArray(client.coberturas)?[...client.coberturas,novaCob]:[novaCob];
-  const totalVal=(client.valorPagamento||0)+valorPlano;
+  // Adiciona cada produto como cobertura separada
+  const novasCobs=produtosData.map(p=>({plano:p.plano,valorPlano:p.valorPlano,percentCarteira:0,valorCarteira:0,capitalSegurado:0,sinistrosPagos:0}));
+  const cobs=Array.isArray(client.coberturas)?[...client.coberturas,...novasCobs]:novasCobs;
+  const totalVal=(client.valorPagamento||0)+totalValorPlano;
   const _now=firebase.firestore.FieldValue.serverTimestamp();
   db.collection('clients').doc(clientId).update({
     vendasAdicionais:vendas,
@@ -7881,6 +7941,7 @@ if('serviceWorker' in navigator){
 /* ====================== AGENDA + GOOGLE CALENDAR ====================== */
 const GCAL_CLIENT_ID='267662756079-hf1l5hj8718nqmcp3t17l0k8lfubi8is.apps.googleusercontent.com';
 const GCAL_SCOPE='https://www.googleapis.com/auth/calendar.events';
+let _nvProdutos=[]; // estado dos produtos da modal de nova venda
 let _gcalTokenClient=null;
 let _gcalGapiReady=false;
 let _gcalPollTimer=null;
