@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261130-02';
+var BUILD='20261130-03';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -36,7 +36,7 @@ var BUILD='20261130-02';
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://accounts.google.com/gsi/client" async defer onload="window._gisReady=true;gcalMaybeAutoConnect()"></script>
-<script src="https://apis.google.com/js/api.js" onload="gcalInitGapi()"></script>
+<script src="https://apis.google.com/js/api.js" defer onload="gcalInitGapi()"></script>
 <style>
 :root{
   color-scheme: light;
