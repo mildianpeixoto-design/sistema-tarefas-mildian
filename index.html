@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261130-03';
+var BUILD='20261130-04';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -484,6 +484,20 @@ textarea{width:100%;min-height:60px;resize:vertical;}
 .agenda-modal-backdrop{position:fixed;inset:0;background:rgba(0,0,0,0.4);z-index:900;display:flex;align-items:center;justify-content:center;}
 .agenda-modal{background:var(--card);border-radius:14px;padding:22px;width:min(420px,96vw);max-height:90vh;overflow-y:auto;box-shadow:0 12px 40px rgba(0,0,0,0.25);}
 .agenda-modal h3{margin:0 0 16px;font-size:1rem;font-weight:700;}
+.agenda-search-wrap{position:relative;flex:1;min-width:180px;max-width:320px;}
+.agenda-search-wrap input{width:100%;padding:6px 32px 6px 32px;border:1px solid var(--border);border-radius:20px;background:var(--bg2);color:var(--text);font-size:.85rem;outline:none;box-sizing:border-box;}
+.agenda-search-wrap input:focus{border-color:var(--lilac);background:#fff;}
+.agenda-search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:.85rem;pointer-events:none;}
+.agenda-search-clear{position:absolute;right:9px;top:50%;transform:translateY(-50%);font-size:.8rem;cursor:pointer;color:var(--text3);display:none;}
+.agenda-search-results{background:var(--card);border-radius:12px;border:1px solid var(--border);overflow:hidden;}
+.agenda-search-empty{padding:40px;text-align:center;color:var(--text2);font-size:.9rem;}
+.agenda-search-item{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .12s;}
+.agenda-search-item:hover{background:var(--bg2);}
+.agenda-search-item:last-child{border-bottom:none;}
+.agenda-search-dot{width:10px;height:10px;border-radius:50%;margin-top:5px;flex-shrink:0;}
+.agenda-search-info{flex:1;min-width:0;}
+.agenda-search-title{font-weight:600;font-size:.88rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.agenda-search-meta{font-size:.77rem;color:var(--text2);margin-top:2px;}
 </style>
 </head>
 <body>
@@ -7796,6 +7810,7 @@ let _agendaYear=new Date().getFullYear();
 let _agendaMonth=new Date().getMonth(); // 0-indexed
 let _agendaView='month'; // 'month'|'week'
 let _agendaWeekOffset=0;
+let _agendaSearch='';
 
 // Chamado quando gapi.js carrega
 function gcalInitGapi(){
@@ -7935,29 +7950,102 @@ function renderAgenda(){
   if(!el) return;
   const monthNames=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
   const dayNames=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
-  const calHTML=_agendaView==='month'?renderAgendaMonth(monthNames,dayNames):renderAgendaWeek(monthNames,dayNames);
   const gcalBtnHTML=state.gcalConnected
     ?`<span class="agenda-gcal-btn connected">🗓️ Google Calendar sincronizado</span>`
     :`<button class="agenda-gcal-btn" onclick="gcalConnect()">🗓️ Conectar Google Calendar</button>`;
+  const calHTML=_agendaSearch.length>1
+    ?renderAgendaSearch(_agendaSearch)
+    :(_agendaView==='month'?renderAgendaMonth(monthNames,dayNames):renderAgendaWeek(monthNames,dayNames));
 
   el.innerHTML=`
   <div class="agenda-header">
     <div class="agenda-nav">
-      <button class="btn" onclick="agendaNav(-1)">◀</button>
-      <span class="agenda-nav-title">${_agendaView==='month'?`${monthNames[_agendaMonth]} ${_agendaYear}`:getWeekLabel()}</span>
-      <button class="btn" onclick="agendaNav(1)">▶</button>
+      <button class="btn" onclick="agendaNav(-1)" ${_agendaSearch?'disabled style="opacity:.4"':''}>◀</button>
+      <span class="agenda-nav-title" style="${_agendaSearch?'color:var(--text3)':''}">
+        ${_agendaSearch?'Resultados da busca':(_agendaView==='month'?`${monthNames[_agendaMonth]} ${_agendaYear}`:getWeekLabel())}
+      </span>
+      <button class="btn" onclick="agendaNav(1)" ${_agendaSearch?'disabled style="opacity:.4"':''}>▶</button>
       <button class="btn" onclick="agendaGoToday()" style="font-size:.8rem;">Hoje</button>
     </div>
     <div class="agenda-actions">
+      <div class="agenda-search-wrap">
+        <span class="agenda-search-icon">🔍</span>
+        <input type="text" placeholder="Buscar eventos..." value="${esc(_agendaSearch)}"
+          oninput="agendaSearchInput(this.value)"
+          onkeydown="if(event.key==='Escape'){agendaSearchInput('');this.value='';}">
+        <span class="agenda-search-clear" id="agendaSearchClear" onclick="agendaSearchInput('');document.querySelector('.agenda-search-wrap input').value=''"
+          style="display:${_agendaSearch?'block':'none'}">✕</span>
+      </div>
       <div class="agenda-view-toggle">
-        <button class="${_agendaView==='month'?'active':''}" onclick="_agendaView='month';renderAgenda()">Mês</button>
-        <button class="${_agendaView==='week'?'active':''}" onclick="_agendaView='week';renderAgenda()">Semana</button>
+        <button class="${_agendaView==='month'?'active':''}" onclick="_agendaView='month';_agendaSearch='';renderAgenda()">Mês</button>
+        <button class="${_agendaView==='week'?'active':''}" onclick="_agendaView='week';_agendaSearch='';renderAgenda()">Semana</button>
       </div>
       ${gcalBtnHTML}
       <button class="btn primary" style="font-size:.82rem;" onclick="openAgendaModal(null)">+ Evento</button>
     </div>
   </div>
   <div class="agenda-cal-wrap">${calHTML}</div>`;
+}
+
+function agendaSearchInput(val){
+  _agendaSearch=val.trim();
+  renderAgenda();
+  // Restaura o foco e valor no input após re-render
+  const inp=document.querySelector('.agenda-search-wrap input');
+  if(inp){inp.value=val;inp.focus();inp.setSelectionRange(val.length,val.length);}
+}
+
+function renderAgendaSearch(query){
+  const q=query.toLowerCase();
+  const monthNames=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+  const dayNames=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'];
+
+  // Junta eventos locais e do Google Calendar, filtrando pelo query
+  const all=[];
+  state.agendaEvents.forEach(e=>{
+    const hay=((e.title||'')+(e.description||'')).toLowerCase();
+    if(hay.includes(q)) all.push({
+      source:'local',id:e.id,title:e.title||'(sem título)',
+      startDate:e.startDate||'',startTime:e.startTime||'',
+      allDay:e.allDay||false,description:e.description||'',
+      googleEventId:e.googleEventId||null
+    });
+  });
+  state.gcalEvents.forEach(e=>{
+    const alreadyLocal=state.agendaEvents.some(le=>le.googleEventId===e.id);
+    if(alreadyLocal) return;
+    const hay=((e.summary||'')+(e.description||'')).toLowerCase();
+    if(hay.includes(q)) all.push({
+      source:'gcal',id:e.id,title:e.summary||'(sem título)',
+      startDate:e.start?.date||e.start?.dateTime?.slice(0,10)||'',
+      startTime:e.start?.dateTime?.slice(11,16)||'',
+      allDay:!!e.start?.date,description:e.description||'',gcalId:e.id
+    });
+  });
+
+  // Ordena por data
+  all.sort((a,b)=>a.startDate.localeCompare(b.startDate)||a.startTime.localeCompare(b.startTime));
+
+  if(!all.length) return `<div class="agenda-search-empty">🔍 Nenhum evento encontrado para "<strong>${esc(query)}</strong>"</div>`;
+
+  const items=all.map(ev=>{
+    const [y,m,d]=ev.startDate.split('-');
+    const dateObj=ev.startDate?new Date(Number(y),Number(m)-1,Number(d)):null;
+    const dateLabel=dateObj
+      ?`${dayNames[dateObj.getDay()]}, ${Number(d)} de ${monthNames[Number(m)-1]} de ${y}`:'-';
+    const timeLabel=ev.allDay?'Dia todo':ev.startTime?ev.startTime:'';
+    const dot=ev.source==='gcal'?'#1a73e8':'var(--lilac)';
+    const evtJson=`{'id':'${ev.id}','source':'${ev.source}','gcalId':'${ev.gcalId||''}'}`;
+    return `<div class="agenda-search-item" onclick="openAgendaModal('${ev.startDate}',${evtJson})">
+      <span class="agenda-search-dot" style="background:${dot}"></span>
+      <div class="agenda-search-info">
+        <div class="agenda-search-title">${esc(ev.title)}</div>
+        <div class="agenda-search-meta">${dateLabel}${timeLabel?' · '+timeLabel:''}${ev.description?' · '+esc(ev.description.slice(0,60)):''}</div>
+      </div>
+    </div>`;
+  }).join('');
+
+  return `<div class="agenda-search-results">${items}</div>`;
 }
 
 function renderAgendaMonth(monthNames,dayNames){
