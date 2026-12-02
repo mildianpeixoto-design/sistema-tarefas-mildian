@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261130-08';
+var BUILD='20261202-02';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -90,7 +90,7 @@ body{margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:
 .gsr-badge.atividade{background:#fef3c7;color:#92400e;}
 .gsr-badge.colaborador{background:#f3e8ff;color:#6d28d9;}
 .gsr-info{flex:1;min-width:0;}
-.gsr-name{font-size:13px;font-weight:600;color:var(--text1);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.gsr-name{font-size:13px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .gsr-sub{font-size:11px;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .gsr-empty{padding:12px 10px;text-align:center;color:var(--text2);font-size:13px;}
 .userbar .btn:hover{background:rgba(255,255,255,0.16);}
@@ -2808,7 +2808,7 @@ function activitiesTableHtml(items, showReopen=false){
   let html='<table><thead><tr><th>Título</th><th>Cliente/Apólice</th><th>Prioridade</th><th>Recorrência</th><th></th></tr></thead><tbody>';
   items.forEach(act=>{
     const isNaoRecorrente=act.recurrence==='nenhuma';
-    html+=`<tr>
+    html+=`<tr id="act-${act.id}">
       <td>${esc(act.title)}</td>
       <td>${esc(act.cliente||'')}</td>
       <td><span class="badge ${act.priority}">${PRIORITY_LABELS[act.priority]}</span></td>
@@ -5389,8 +5389,13 @@ function selectGlobalSearch(type,id){
     switchTab('atividades');
     setTimeout(()=>{
       const el=document.getElementById('act-'+id)||document.querySelector('[data-act-id="'+id+'"]');
-      if(el){ el.scrollIntoView({behavior:'smooth',block:'center'}); el.classList.add('kanban-card-highlight'); setTimeout(()=>el.classList.remove('kanban-card-highlight'),3700); }
-    },150);
+      if(el){
+        el.scrollIntoView({behavior:'smooth',block:'center'});
+        el.style.transition='background .3s';
+        el.style.background='#fef9c3';
+        setTimeout(()=>{ el.style.background=''; },3000);
+      }
+    },300);
   } else if(type==='colaborador'){
     switchTab('colaboradores');
     setTimeout(()=>{
