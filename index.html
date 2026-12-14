@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261214-01';
+var BUILD='20261214-02';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -82,6 +82,13 @@ body{margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:
 .global-search-results.open{display:block;}
 /* Sem permissão de valores financeiros: esconde campos de carteira/angariação no formulário de cliente */
 body.no-fin .cob-f-pct,body.no-fin .cob-f-cart,body.no-fin .cob-f-ang-pct,body.no-fin .cob-f-ang-val{display:none !important;}
+/* Barra de busca dentro das abas */
+.tab-search{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;background:var(--bg);padding:8px 0 10px;margin-bottom:6px;}
+.tab-search-box{position:relative;flex:1;max-width:440px;}
+.tab-search-box input{width:100%;padding:8px 30px 8px 32px;border:1px solid var(--border);border-radius:8px;box-sizing:border-box;font-size:.9rem;background:var(--card);color:var(--text);}
+.tab-search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);pointer-events:none;font-size:.9rem;}
+.tab-search-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);border:none;background:none;cursor:pointer;color:var(--text3);font-size:.85rem;display:none;padding:2px 5px;}
+.tab-search-count{font-size:.82rem;color:var(--text2);white-space:nowrap;}
 .perm-box{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;}
 .perm-box h4{margin:0 0 8px;font-size:.9rem;color:var(--text2);}
 .perm-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;}
@@ -655,7 +662,7 @@ textarea{width:100%;min-height:60px;resize:vertical;}
     <span style="flex:1"></span>
     <div style="position:relative;min-width:200px;">
       <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text-muted);pointer-events:none;">🔍</span>
-      <input type="text" id="boletosSearch" placeholder="Buscar empresa..." style="padding:7px 12px 7px 30px;width:100%;box-sizing:border-box;" oninput="renderBoletos()">
+      <input type="text" id="boletosSearch" placeholder="Buscar empresa..." style="padding:7px 12px 7px 30px;width:100%;box-sizing:border-box;" oninput="renderBoletos();if(this.value.trim())centralizarPrimeiro(()=>_primeiroVisivel('#boletosList tbody tr'))">
     </div>
     <select id="boletosFiltro" onchange="renderBoletos()" style="padding:7px 10px;">
       <option value="todos">Todos</option>
@@ -674,7 +681,7 @@ textarea{width:100%;min-height:60px;resize:vertical;}
     <button class="btn owner-only" onclick="exportarLeadsCSV()" title="Exportar leads para Excel/CSV">⬇ Exportar</button>
     <div style="position:relative;flex:1;min-width:180px;max-width:340px;">
       <span style="position:absolute;left:9px;top:50%;transform:translateY(-50%);color:var(--text2);font-size:13px;pointer-events:none;">🔍</span>
-      <input type="text" id="funilBusca" placeholder="Buscar lead por nome, telefone ou e-mail..." style="width:100%;padding:7px 10px 7px 30px;box-sizing:border-box;" oninput="_funilBusca=this.value.toLowerCase();renderFunil()">
+      <input type="text" id="funilBusca" placeholder="Buscar lead por nome, telefone ou e-mail..." style="width:100%;padding:7px 10px 7px 30px;box-sizing:border-box;" oninput="_funilBusca=this.value.toLowerCase();renderFunil();if(_funilBusca)centralizarPrimeiro(()=>_primeiroVisivel('#funilBoard .kanban-card'))">
     </div>
   </div>
   <div id="leadFormWrap"></div>
@@ -793,7 +800,7 @@ textarea{width:100%;min-height:60px;resize:vertical;}
     <button class="btn primary" onclick="abrirUploadFormulario()">＋ Enviar Documento</button>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center;">
-    <input type="text" id="formBuscaInput" placeholder="🔍 Buscar por nome ou descrição..." style="flex:1;min-width:180px;max-width:360px;" oninput="_formBusca=this.value.toLowerCase();renderFormularios()">
+    <input type="text" id="formBuscaInput" placeholder="🔍 Buscar por nome ou descrição..." style="flex:1;min-width:180px;max-width:360px;" oninput="_formBusca=this.value.toLowerCase();renderFormularios();if(_formBusca)centralizarPrimeiro(()=>_primeiroVisivel('#formulariosList .form-file-item'))">
   </div>
   <div id="formCategoriaPills" class="form-catpills"></div>
   <div id="formulariosList" class="form-file-list"></div>
@@ -830,7 +837,7 @@ textarea{width:100%;min-height:60px;resize:vertical;}
     <button class="btn primary" onclick="abrirUploadDocMildian()">＋ Adicionar Documento</button>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center;">
-    <input type="text" id="docMildianBusca" placeholder="🔍 Buscar por nome ou descrição..." style="flex:1;min-width:180px;max-width:360px;" oninput="_docMildianBusca=this.value.toLowerCase();renderDocsMildian()">
+    <input type="text" id="docMildianBusca" placeholder="🔍 Buscar por nome ou descrição..." style="flex:1;min-width:180px;max-width:360px;" oninput="_docMildianBusca=this.value.toLowerCase();renderDocsMildian();if(_docMildianBusca)centralizarPrimeiro(()=>_primeiroVisivel('#docMildianList .form-file-item'))">
   </div>
   <div id="docMildianPills" class="form-catpills"></div>
   <div id="docMildianList" class="form-file-list"></div>
@@ -868,7 +875,7 @@ textarea{width:100%;min-height:60px;resize:vertical;}
     <button class="btn primary" onclick="abrirUploadSimulacao()">＋ Adicionar Simulação</button>
   </div>
   <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center;">
-    <input type="text" id="simulacaoBusca" placeholder="🔍 Buscar por nome ou descrição..." style="flex:1;min-width:180px;max-width:360px;" oninput="_simulacaoBusca=this.value.toLowerCase();renderSimulacoes()">
+    <input type="text" id="simulacaoBusca" placeholder="🔍 Buscar por nome ou descrição..." style="flex:1;min-width:180px;max-width:360px;" oninput="_simulacaoBusca=this.value.toLowerCase();renderSimulacoes();if(_simulacaoBusca)centralizarPrimeiro(()=>_primeiroVisivel('#simulacaoList .form-file-item'))">
   </div>
   <div id="simulacaoPills" class="form-catpills"></div>
   <div id="simulacaoList" class="form-file-list"></div>
@@ -4510,6 +4517,7 @@ function filterClients(q){
   // restore focus on search box
   const box=document.getElementById('clientSearch');
   if(box && document.activeElement!==box){ box.focus(); box.setSelectionRange(box.value.length,box.value.length); }
+  if(clientSearchQuery) centralizarPrimeiro(()=>_primeiroVisivel('#clientsList .client-list-item'));
 }
 function renderClients(){
   const isOwner=canFin(); // controla exibição de valores financeiros (angariação, carteira)
@@ -5485,6 +5493,7 @@ function selectGlobalSearch(type,id){
   else if(type==='cliente'){
     switchTab('clientes');
     setTimeout(()=>editClient(id),80);
+    centralizarDepois(()=>document.querySelector('.client-list-item.open')||document.getElementById('clientEditWrap-'+id),[300,700]);
   } else if(type==='atividade'){
     switchTab('atividades');
     setTimeout(()=>{
@@ -5514,19 +5523,116 @@ document.addEventListener('click',e=>{
   const wrap=document.getElementById('globalSearchWrap');
   if(wrap&&!wrap.contains(e.target)) closeGlobalSearch();
 });
+/* ====================== Busca dentro das abas + centralização na tela ====================== */
+function _norm(s){ return (s||'').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''); }
+// Leva o elemento para o centro da tela (se for muito alto, alinha perto do topo para dar para trabalhar nele)
+function centralizarEl(el){
+  if(!el) return;
+  const h=el.getBoundingClientRect().height;
+  if(h>window.innerHeight*0.8) el.style.scrollMarginTop='90px';
+  el.scrollIntoView({behavior:'smooth',block:h>window.innerHeight*0.8?'start':'center',inline:'center'});
+}
+function centralizarDepois(findFn,delays){
+  (delays||[80,500]).forEach(ms=>setTimeout(()=>centralizarEl(findFn()),ms));
+}
+let _centroTimer=null;
+// Espera a pessoa parar de digitar e então centraliza o primeiro resultado
+function centralizarPrimeiro(findFn,delay){
+  clearTimeout(_centroTimer);
+  _centroTimer=setTimeout(()=>centralizarEl(findFn()),delay||450);
+}
+function _primeiroVisivel(sel){
+  return [...document.querySelectorAll(sel)].find(e=>e.offsetParent!==null);
+}
+const TAB_SEARCH_SCOPES={
+  hoje:['#hojeGroups'], atividades:['#activitiesList'], cancelados:['#canceladosList'],
+  leadsfinalizados:['#leadsFinalizadosList'], colaboradores:['#collabList'], arquivo:['#arquivoList'],
+  contas:['#payablesMonthList','#payablesList','#payablesArchiveList'], pendencias:['#pendenciasList'],
+  links:['#linksList'], cards:['#notesBoard']
+};
+const TAB_ITEM_SEL='tbody tr,.activity,.pendencia-item,.note-card,.form-file-item';
+function _ehLinhaDetalhe(el){ return el.tagName==='TR'&&el.children.length===1&&el.children[0].hasAttribute('colspan'); }
+// Filtra os itens da aba conforme o texto digitado; devolve o primeiro item visível
+function applyTabSearch(sec){
+  const tab=sec.id.replace('tab-','');
+  const bar=sec.querySelector('.tab-search');
+  if(!bar) return null;
+  const q=_norm(bar.querySelector('input').value.trim());
+  bar.querySelector('.tab-search-clear').style.display=q?'block':'none';
+  let visiveis=0,total=0,primeiro=null;
+  (TAB_SEARCH_SCOPES[tab]||[]).forEach(selC=>{
+    const C=sec.querySelector(selC);
+    if(!C) return;
+    let items=[...C.querySelectorAll(TAB_ITEM_SEL)];
+    if(!items.length) items=[...C.children].filter(el=>!el.classList.contains('empty'));
+    const set=new Set(items);
+    items=items.filter(el=>{ let p=el.parentElement; while(p&&p!==C){ if(set.has(p)) return false; p=p.parentElement; } return true; });
+    items.forEach(el=>{
+      if(_ehLinhaDetalhe(el)) return;
+      // também vale se o título do grupo (ex.: nome da pessoa) combinar com a busca
+      const gh=(el.closest('.group')||{}).querySelector?el.closest('.group').querySelector('h3'):null;
+      const ok=!q||_norm(el.textContent).includes(q)||(gh&&_norm(gh.textContent).includes(q));
+      el.style.display=ok?'':'none';
+      total++;
+      if(ok){ visiveis++; if(!primeiro) primeiro=el; }
+    });
+    // linhas de detalhe (colspan) acompanham a linha anterior
+    items.forEach(el=>{
+      if(!_ehLinhaDetalhe(el)) return;
+      const prev=el.previousElementSibling;
+      el.style.display=(!q||!prev||prev.style.display!=='none')?'':'none';
+    });
+    C.querySelectorAll('table').forEach(t=>{
+      const rows=items.filter(r=>r.tagName==='TR'&&t.contains(r));
+      if(rows.length) t.style.display=(!q||rows.some(r=>r.style.display!=='none'))?'':'none';
+    });
+    C.querySelectorAll('.group').forEach(g=>{
+      const its=items.filter(i=>g.contains(i));
+      if(its.length) g.style.display=(!q||its.some(i=>i.style.display!=='none'))?'':'none';
+    });
+  });
+  const cnt=bar.querySelector('.tab-search-count');
+  cnt.textContent=q?(visiveis?`${visiveis} de ${total}`:'Nenhum resultado'):'';
+  return primeiro;
+}
+function initTabSearch(){
+  Object.keys(TAB_SEARCH_SCOPES).forEach(tab=>{
+    const sec=document.getElementById('tab-'+tab);
+    if(!sec||sec.querySelector('.tab-search')) return;
+    const bar=document.createElement('div');
+    bar.className='tab-search';
+    bar.innerHTML='<div class="tab-search-box"><span class="tab-search-icon">🔍</span><input type="text" placeholder="Buscar nesta aba..." autocomplete="off"><button type="button" class="tab-search-clear" title="Limpar busca">✕</button></div><span class="tab-search-count"></span>';
+    sec.insertBefore(bar,sec.firstChild);
+    const inp=bar.querySelector('input');
+    inp.addEventListener('input',()=>{
+      applyTabSearch(sec);
+      if(inp.value.trim()) centralizarPrimeiro(()=>applyTabSearch(sec));
+    });
+    inp.addEventListener('keydown',e=>{ if(e.key==='Escape'){ inp.value=''; applyTabSearch(sec); } });
+    bar.querySelector('.tab-search-clear').addEventListener('click',()=>{ inp.value=''; applyTabSearch(sec); inp.focus(); });
+    // A aba é redesenhada quando os dados mudam: reaplica o filtro para não "perder" a busca
+    new MutationObserver(muts=>{
+      if(!inp.value.trim()) return;
+      if(muts.every(m=>bar.contains(m.target)||(m.target.classList&&m.target.classList.contains('timer')))) return;
+      clearTimeout(sec._tsT);
+      sec._tsT=setTimeout(()=>applyTabSearch(sec),40);
+    }).observe(sec,{childList:true,subtree:true});
+  });
+}
+initTabSearch();
 function abrirLeadNoFunil(id){
   expandedLeadCard.add(id);
   switchTab('funil');
   renderFunil();
   setTimeout(()=>{
-    const el=document.getElementById('leadEditWrap-'+id);
-    if(el) el.scrollIntoView({behavior:'smooth',block:'center'});
     const card=document.getElementById('kanbanCard-'+id);
     if(card){
       card.classList.add('kanban-card-highlight');
       setTimeout(()=>card.classList.remove('kanban-card-highlight'),3700);
     }
   },80);
+  // Centraliza o lead na tela (de novo após o formulário terminar de abrir e a tela se ajustar)
+  centralizarDepois(()=>document.getElementById('kanbanCard-'+id),[120,550]);
 }
 function toggleLeadCard(id){
   if(expandedLeadCard.has(id)){
@@ -8234,6 +8340,7 @@ function renderAgenda(){
 function agendaSearchInput(val){
   _agendaSearch=val.trim();
   renderAgenda();
+  if(_agendaSearch.length>1) centralizarPrimeiro(()=>_primeiroVisivel('.agenda-search-item'));
   // Restaura o foco e valor no input após re-render
   const inp=document.querySelector('.agenda-search-wrap input');
   if(inp){inp.value=val;inp.focus();inp.setSelectionRange(val.length,val.length);}
