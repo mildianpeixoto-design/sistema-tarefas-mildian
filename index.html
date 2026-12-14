@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261214-02';
+var BUILD='20261214-03';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -5527,10 +5527,26 @@ document.addEventListener('click',e=>{
 function _norm(s){ return (s||'').toString().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,''); }
 // Leva o elemento para o centro da tela (se for muito alto, alinha perto do topo para dar para trabalhar nele)
 function centralizarEl(el){
-  if(!el) return;
-  const h=el.getBoundingClientRect().height;
-  if(h>window.innerHeight*0.8) el.style.scrollMarginTop='90px';
-  el.scrollIntoView({behavior:'smooth',block:h>window.innerHeight*0.8?'start':'center',inline:'center'});
+  if(!el||el.offsetParent===null) return;
+  // 1) Áreas com rolagem própria (ex.: quadro do funil): ajusta direto, sem animação,
+  //    porque a rolagem suave do navegador falha quando há rolagens aninhadas.
+  let p=el.parentElement;
+  while(p&&p!==document.body&&p!==document.documentElement){
+    const cs=getComputedStyle(p);
+    const pr=p.getBoundingClientRect(), er=el.getBoundingClientRect();
+    if((cs.overflowX==='auto'||cs.overflowX==='scroll')&&p.scrollWidth>p.clientWidth+1){
+      p.scrollLeft+=(er.left+er.width/2)-(pr.left+pr.width/2);
+    }
+    if((cs.overflowY==='auto'||cs.overflowY==='scroll')&&p.scrollHeight>p.clientHeight+1){
+      p.scrollTop+=(er.top+er.height/2)-(pr.top+pr.height/2);
+    }
+    p=p.parentElement;
+  }
+  // 2) Rolagem da página: centro da tela (ou perto do topo se o item for muito alto)
+  const r=el.getBoundingClientRect();
+  const vh=window.innerHeight;
+  const alvo=r.height>vh*0.8 ? r.top+window.scrollY-90 : r.top+window.scrollY-(vh-r.height)/2;
+  window.scrollTo({top:Math.max(0,alvo),behavior:'smooth'});
 }
 function centralizarDepois(findFn,delays){
   (delays||[80,500]).forEach(ms=>setTimeout(()=>centralizarEl(findFn()),ms));
@@ -5621,9 +5637,21 @@ function initTabSearch(){
 }
 initTabSearch();
 function abrirLeadNoFunil(id){
+  const _lead=(state.leads||[]).find(x=>x.id===id);
+  // Lead com venda fechada não fica no funil: vai para "Leads Finalizados" já filtrando pelo nome
+  if(_lead&&_lead.etapa==='fechado'){
+    switchTab('leadsfinalizados');
+    const _inp=document.querySelector('#tab-leadsfinalizados .tab-search input');
+    if(_inp){ _inp.value=_lead.nome||''; _inp.dispatchEvent(new Event('input')); }
+    return;
+  }
+  // Limpa busca do funil para o lead aparecer no quadro junto dos demais
+  if(_funilBusca){ _funilBusca=''; const _fb=document.getElementById('funilBusca'); if(_fb) _fb.value=''; }
   expandedLeadCard.add(id);
   switchTab('funil');
   renderFunil();
+  // Lead antigo (perdido/resolvido há mais de 6 meses) fica oculto: mostra todos
+  if(!document.getElementById('kanbanCard-'+id)){ _funilMostrarTodos=true; renderFunil(); }
   setTimeout(()=>{
     const card=document.getElementById('kanbanCard-'+id);
     if(card){
