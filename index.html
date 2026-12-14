@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261202-02';
+var BUILD='20261214-01';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -80,6 +80,13 @@ body{margin:0;background:var(--bg);color:var(--text);font-size:14px;line-height:
 .global-search-icon{position:absolute;left:8px;top:50%;transform:translateY(-50%);font-size:13px;pointer-events:none;}
 .global-search-results{position:absolute;top:calc(100% + 4px);left:0;right:0;background:var(--card);border:1px solid var(--border);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,0.18);z-index:999;max-height:380px;overflow-y:auto;display:none;}
 .global-search-results.open{display:block;}
+/* Sem permissão de valores financeiros: esconde campos de carteira/angariação no formulário de cliente */
+body.no-fin .cob-f-pct,body.no-fin .cob-f-cart,body.no-fin .cob-f-ang-pct,body.no-fin .cob-f-ang-val{display:none !important;}
+.perm-box{border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;}
+.perm-box h4{margin:0 0 8px;font-size:.9rem;color:var(--text2);}
+.perm-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;}
+.perm-grid label,.perm-opt{display:flex;align-items:center;gap:7px;font-size:.88rem;cursor:pointer;}
+.perm-opt{margin-bottom:6px;}
 .gsr-group{padding:6px 0 2px;}
 .gsr-group-label{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text2);padding:0 10px 4px;}
 .gsr-item{display:flex;align-items:center;gap:8px;padding:7px 10px;cursor:pointer;transition:background .1s;}
@@ -1450,6 +1457,18 @@ function initApp(){
 
   listeners.push(db.collection('users').onSnapshot(snap=>{
     state.users=[]; snap.forEach(d=>state.users.push({id:d.id,...d.data()}));
+    // Permissões alteradas pela administradora: aplica ao vivo, sem precisar sair e entrar
+    const _me=state.users.find(u=>u.id===currentUser.uid);
+    if(_me&&currentUser.role!=='owner'){
+      const _antes=JSON.stringify(currentUser.perms||null);
+      if(JSON.stringify(_me.perms||null)!==_antes){
+        currentUser.perms=_me.perms;
+        const _atual=(document.querySelector('.section.active')||{}).id;
+        const _tab=_atual?_atual.replace('tab-',''):'hoje';
+        setupNav();
+        switchTab(canTab(_tab)?_tab:'hoje');
+      }
+    }
     renderAll();
   },err=>console.error(err)));
 
@@ -1652,6 +1671,23 @@ function initApp(){
   switchTab('hoje');
 }
 
+/* ====================== Permissões por colaborador(a) ====================== */
+const PERM_TABS=[
+  {k:'atividades',l:'Atividades'},{k:'agenda',l:'Agenda'},{k:'funil',l:'Funil'},
+  {k:'clientes',l:'Clientes'},{k:'cancelados',l:'Cancelados'},{k:'cards',l:'Cards'},
+  {k:'boletos',l:'Cobranças'},{k:'pendencias',l:'Dados Incompletos'},
+  {k:'links',l:'Links'},{k:'formularios',l:'Formulários'},{k:'simulacoes',l:'Simulações'}
+];
+// Sem configuração salva = comportamento antigo (vê tudo, todas as atividades, sem financeiro)
+function userPerms(u){
+  const p=(u&&u.perms)||{};
+  const tabs={};
+  PERM_TABS.forEach(t=>{ tabs[t.k]=p.tabs?p.tabs[t.k]!==false:true; });
+  return {tabs, atividadesTodas:p.atividadesTodas!==undefined?!!p.atividadesTodas:true, verFinanceiro:!!p.verFinanceiro};
+}
+function canTab(k){ return !currentUser||currentUser.role==='owner'||userPerms(currentUser).tabs[k]!==false; }
+function canFin(){ return !!currentUser&&(currentUser.role==='owner'||userPerms(currentUser).verFinanceiro); }
+function verTodasAtiv(){ return !!currentUser&&(currentUser.role==='owner'||userPerms(currentUser).atividadesTodas); }
 function setupNav(){
   const nav=document.getElementById('mainNav');
   if(currentUser.role==='owner'){
@@ -1699,12 +1735,24 @@ function setupNav(){
       <button data-tab="simulacoes"><span class="nav-icon">📋</span>Simulações</button>
     `;
   }
+  // Remove do menu as abas que esta pessoa não tem permissão de ver
+  if(currentUser.role!=='owner'){
+    nav.querySelectorAll('button').forEach(b=>{
+      if(PERM_TABS.some(t=>t.k===b.dataset.tab)&&!canTab(b.dataset.tab)) b.remove();
+    });
+    nav.querySelectorAll('.nav-group-label').forEach(l=>{
+      const nx=l.nextElementSibling;
+      if(!nx||nx.tagName!=='BUTTON') l.remove();
+    });
+  }
+  document.body.classList.toggle('no-fin',!canFin());
   nav.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>switchTab(b.dataset.tab,b)));
   document.querySelectorAll('.owner-only').forEach(el=>{
     el.style.display = currentUser.role==='owner' ? '' : 'none';
   });
 }
 function switchTab(tab,btn){
+  if(currentUser&&currentUser.role!=='owner'&&PERM_TABS.some(t=>t.k===tab)&&!canTab(tab)){ tab='hoje'; btn=null; }
   document.querySelectorAll('#mainNav button').forEach(b=>b.classList.remove('active'));
   document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
   const navBtn = btn || document.querySelector(`#mainNav button[data-tab="${tab}"]`);
@@ -2835,10 +2883,11 @@ function isActividadeExecutada(actId){
 }
 function renderActivitiesList(){
   // Separar: pendentes (visíveis) e concluídas (não recorrentes com finalizada=true)
-  const pendentes=state.activities.filter(act=>
+  const _baseAtiv=verTodasAtiv()?state.activities:state.activities.filter(a=>a.assignedTo===currentUser.uid);
+  const pendentes=_baseAtiv.filter(act=>
     act.recurrence!=='nenhuma' || (act.finalizada!==true && !isActividadeExecutada(act.id))
   );
-  const concluidas=state.activities.filter(act=>
+  const concluidas=_baseAtiv.filter(act=>
     act.recurrence==='nenhuma' && (act.finalizada===true || isActividadeExecutada(act.id))
   );
 
@@ -3208,7 +3257,9 @@ function addCollaborator(name,email,password){
   const secAuth=secondaryApp.auth();
   const secDb=secondaryApp.firestore();
   const createDoc=(uid)=>secDb.collection('users').doc(uid).set({
-    name, email, role:'collaborator', createdAt: firebase.firestore.FieldValue.serverTimestamp()
+    name, email, role:'collaborator', createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    // Novos colaboradores começam vendo só as próprias atividades e sem valores financeiros
+    perms:{tabs:Object.fromEntries(PERM_TABS.map(t=>[t.k,true])), atividadesTodas:false, verFinanceiro:false}
   }).then(()=>secAuth.signOut());
   return secAuth.createUserWithEmailAndPassword(email,password)
     .then(cred=>createDoc(cred.user.uid))
@@ -3221,6 +3272,53 @@ function addCollaborator(name,email,password){
       throw err;
     })
     .finally(()=>secondaryApp.delete());
+}
+function abrirPermissoes(uid){
+  const u=state.users.find(x=>x.id===uid);
+  if(!u) return;
+  const p=userPerms(u);
+  document.getElementById('permOverlay')?.remove();
+  const overlay=document.createElement('div');
+  overlay.className='meta-modal-overlay';
+  overlay.id='permOverlay';
+  overlay.addEventListener('click',e=>{ if(e.target===overlay) overlay.remove(); });
+  overlay.innerHTML=`
+    <div class="meta-modal" style="max-width:520px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+        <h2 style="margin:0;font-size:1.05rem;">🔐 Permissões — ${esc(u.name)}</h2>
+        <button class="icon-btn" onclick="document.getElementById('permOverlay').remove()">✕</button>
+      </div>
+      <div class="muted" style="font-size:.82rem;margin-bottom:12px;">A tela inicial ("Minhas tarefas") e o ponto sempre ficam liberados. As mudanças valem na hora.</div>
+      <div class="perm-box">
+        <h4>Abas que ela pode ver</h4>
+        <div class="perm-grid">
+          ${PERM_TABS.map(t=>`<label><input type="checkbox" class="perm-tab" data-k="${t.k}" ${p.tabs[t.k]?'checked':''}> ${t.l}</label>`).join('')}
+        </div>
+      </div>
+      <div class="perm-box">
+        <h4>Atividades</h4>
+        <label class="perm-opt"><input type="radio" name="permAtiv" value="minhas" ${p.atividadesTodas?'':'checked'}> Só as atividades dela</label>
+        <label class="perm-opt"><input type="radio" name="permAtiv" value="todas" ${p.atividadesTodas?'checked':''}> Todas as atividades da equipe</label>
+      </div>
+      <div class="perm-box">
+        <h4>Valores financeiros</h4>
+        <label class="perm-opt"><input type="checkbox" id="permFin" ${p.verFinanceiro?'checked':''}> Mostrar angariação, carteira, capital segurado, sinistros e totais de comissão</label>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;">
+        <button class="btn" onclick="document.getElementById('permOverlay').remove()">Cancelar</button>
+        <button class="btn btn-primary" onclick="salvarPermissoes('${uid}')">💾 Salvar permissões</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+}
+function salvarPermissoes(uid){
+  const tabs={};
+  document.querySelectorAll('#permOverlay .perm-tab').forEach(c=>{ tabs[c.dataset.k]=c.checked; });
+  const atividadesTodas=document.querySelector('#permOverlay input[name="permAtiv"]:checked')?.value==='todas';
+  const verFinanceiro=!!document.getElementById('permFin')?.checked;
+  db.collection('users').doc(uid).update({perms:{tabs,atividadesTodas,verFinanceiro}})
+    .then(()=>{ document.getElementById('permOverlay')?.remove(); showToast('✅ Permissões salvas!','success'); })
+    .catch(err=>alert('Erro: '+err.message));
 }
 function setUserRole(uid,role){
   const label = role==='owner'?'administradora':'colaborador(a)';
@@ -3239,7 +3337,7 @@ function renderCollaborators(){
       <td>${esc(u.email||'')}</td>
       <td><span class="badge ${u.role}">${u.role==='owner'?'Administradora':'Colaborador(a)'}</span></td>
       <td class="row">
-        ${u.id!==currentUser.uid?`<button class="icon-btn" onclick="setUserRole('${u.id}','${u.role==='owner'?'collaborator':'owner'}')">${u.role==='owner'?'Tornar colaborador(a)':'Tornar administradora'}</button>
+        ${u.id!==currentUser.uid?`${u.role!=='owner'?`<button class="icon-btn" onclick="abrirPermissoes('${u.id}')">🔐 Permissões</button>`:''}<button class="icon-btn" onclick="setUserRole('${u.id}','${u.role==='owner'?'collaborator':'owner'}')">${u.role==='owner'?'Tornar colaborador(a)':'Tornar administradora'}</button>
         <button class="icon-btn" onclick="removeCollaborator('${u.id}')">Remover</button>`:'<span class="muted">Você</span>'}
       </td>
     </tr>`;
@@ -4414,7 +4512,7 @@ function filterClients(q){
   if(box && document.activeElement!==box){ box.focus(); box.setSelectionRange(box.value.length,box.value.length); }
 }
 function renderClients(){
-  const isOwner=currentUser.role==='owner';
+  const isOwner=canFin(); // controla exibição de valores financeiros (angariação, carteira)
   const allActive=state.clients.filter(c=>c.status!=='cancelado');
   const activeClients=clientesTipoFiltro ? allActive.filter(c=>{
     const cpfLen=(c.cpf||'').replace(/\D/g,'').length;
@@ -4426,7 +4524,7 @@ function renderClients(){
   const somaValor=activeClients.reduce((s,c)=>s+(c.valorPagamento||0),0);
   const somaComissao=activeClients.reduce((s,c)=>s+(c.comissaoValor||0),0);
   let statsHtml=`<div class="card"><div class="label">Clientes cadastrados</div><div class="value">${total}</div></div>`;
-  if(currentUser.role==='owner'){
+  if(canFin()){
     statsHtml+=`
       <div class="card"><div class="label">Soma valor de pagamentos</div><div class="value">${fmtBRL(somaValor)}</div></div>
       <div class="card"><div class="label">Total de comissão</div><div class="value">${fmtBRL(somaComissao)}</div></div>
@@ -5333,18 +5431,20 @@ function runGlobalSearch(q){
   q=(q||'').trim().toLowerCase();
   if(q.length<2){ res.classList.remove('open'); return; }
   const results=[];
+  const _okLeads=canTab('funil'), _okCli=canTab('clientes');
   // Leads
-  (state.leads||[]).forEach(l=>{
+  (_okLeads?(state.leads||[]):[]).forEach(l=>{
     const hay=[l.nome,l.telefone,l.email,l.etapa].filter(Boolean).join(' ').toLowerCase();
     if(hay.includes(q)) results.push({type:'lead',id:l.id,name:l.nome||'(sem nome)',sub:[l.telefone||l.email||'',l.etapa?(STAGE_LABELS[l.etapa]||l.etapa):''].filter(Boolean).join(' · ')});
   });
   // Clientes
-  (state.clients||[]).forEach(c=>{
+  (_okCli?(state.clients||[]):[]).forEach(c=>{
     const hay=[c.nome,c.telefone,c.email,c.cidade].filter(Boolean).join(' ').toLowerCase();
     if(hay.includes(q)) results.push({type:'cliente',id:c.id,name:c.nome||'(sem nome)',sub:[c.telefone,c.email,c.status==='cancelado'?'⛔ cancelado':null].filter(Boolean).join(' · ')});
   });
   // Atividades — todas, sem filtro de usuário
   (state.activities||[]).forEach(a=>{
+    if(!verTodasAtiv()&&a.assignedTo!==currentUser.uid) return;
     const assigneeName=(state.users||[]).find(u=>u.id===a.assignedTo)?.name||'';
     const hay=[a.title,a.cliente,a.description,assigneeName].filter(Boolean).join(' ').toLowerCase();
     if(hay.includes(q)) results.push({type:'atividade',id:a.id,name:a.title||'(sem título)',sub:[a.cliente,assigneeName?'👤 '+assigneeName:'',a.dueDate].filter(Boolean).join(' · ')});
