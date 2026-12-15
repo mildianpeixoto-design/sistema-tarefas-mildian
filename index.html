@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261214-03';
+var BUILD='20261215-01';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -5750,21 +5750,23 @@ function checkLeadAutoRetorno(){
   (state.leads||[]).forEach(l=>{
     const pausado=l.etapa==='espera'||l.etapa==='perdido'||l.etapa==='resolvido';
     if(pausado&&l.proximoContato&&l.proximoContato<=today){
-      const motivo=l.etapa==='espera'?'Retornou automaticamente do status Em espera (data de próximo contato atingida)':'Retornou automaticamente para nova tentativa (data de próximo contato atingida)';
+      const motivo=(l.etapa==='espera'?'Retornou automaticamente do status Em espera':'Retornou automaticamente para nova tentativa')+` (data de próximo contato: ${fmtDateBR(l.proximoContato)}) — aparece em "Hoje" como contato a fazer`;
       batch.push({id:l.id,nome:l.nome,motivo});
     }
   });
   if(!batch.length) return;
   batch.forEach(({id,motivo})=>{
     const entry={texto:motivo,at:ts(),uid:'sistema',name:'Sistema automático'};
+    // Mantém o próximo contato como HOJE: assim o lead aparece na aba "Hoje" como coisa a fazer
+    // (some de lá quando clicar em "Contato feito" ou agendar um novo contato)
     db.collection('leads').doc(id).update({
       etapa:'lead',
-      proximoContato:del(),
+      proximoContato:today,
       historico:firebase.firestore.FieldValue.arrayUnion(entry)
     }).catch(err=>console.warn('Auto-retorno lead:',err));
   });
   const nomes=batch.map(b=>b.nome).join(', ');
-  showToast(`↩ ${batch.length} lead${batch.length>1?'s':''} retornou${batch.length>1?'ram':''} para a fila: ${nomes}`,'success');
+  showToast(`↩ ${batch.length} lead${batch.length>1?'s':''} retornou${batch.length>1?'ram':''} para a fila e para "Hoje": ${nomes}`,'success');
 }
 
 function renderFunil(){
