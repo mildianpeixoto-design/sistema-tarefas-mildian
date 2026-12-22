@@ -16,7 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="Gestão de Equipe">
 <script>
 // Build identifier — global para uso em toda a aplicação
-var BUILD='20261215-01';
+var BUILD='20261222-01';
 // Force clear old service worker cache on build update
 (function(){
   if('serviceWorker' in navigator && localStorage.getItem('_swbuild')!==BUILD){
@@ -754,7 +754,7 @@ textarea{width:100%;min-height:60px;resize:vertical;}
   <div class="cards summary-cards" id="pendenciasStats"></div>
   <p class="muted" style="margin-bottom:12px;">Clientes com campos importantes em branco (telefone, e-mail, endereço, etc.) ou com produtos cujo nome do seguro ainda não foi definido. Clique em "Editar" para completar o cadastro.</p>
   <div style="margin-bottom:16px;">
-    <button class="btn" style="border-color:var(--amber);color:var(--amber);" onclick="migrarNomesProdutos()">🔄 Corrigir nomes de produtos desatualizados</button>
+    <button class="btn" style="border-color:var(--amber);color:var(--amber);" onclick="abrirCorrigirNomesProdutos()">🔄 Corrigir nomes de produtos desatualizados</button>
     <span class="muted" style="font-size:12px;margin-left:10px;">Atualiza automaticamente todos os produtos cadastrados com nome antigo "(nome a definir)"</span>
   </div>
   <div id="pendenciasList"></div>
@@ -4779,8 +4779,8 @@ function getClientPendencias(c){
   } else {
     if(!c.responsavel) issues.push('Responsável');
   }
-  const semNomeNums=[...new Set((c.produtos||[]).filter(p=>(p.cobertura||'').startsWith('(nome a definir)')).map(p=>p.numero))];
-  if(semNomeNums.length) issues.push(`Produto sem nome (nº ${semNomeNums.join(', ')})`);
+  const semNomeNums=[...new Set((c.produtos||[]).filter(p=>(p.cobertura||'').startsWith('(nome a definir)')).map(p=>p.numero||_codigoDoProduto(p.cobertura)||'?'))];
+  if(semNomeNums.length) issues.push(`Produto sem nome (cód. ${semNomeNums.join(', ')})`);
   if(!c.plano && !c.valorPagamento) issues.push('Plano/produto não cadastrado');
   // Verificação de desatualização: 2 anos sem edição
   const _lastUp=c.updatedAt||c.createdAt;
@@ -4838,21 +4838,131 @@ async function migrarNomesProdutos(){
   }
 }
 
+/* ---- Corrigir nomes de produtos ("(nome a definir) 1113") ---- */
+function _codigoDoProduto(txt){ const m=(txt||'').trim().match(/(\d{3,4})\s*$/); return m?m[1]:null; }
+// Agrupa por código os produtos que ainda estão sem nome
+function _produtosSemNome(somenteAtivos){
+  const mapa={};
+  (state.clients||[]).forEach(c=>{
+    if(somenteAtivos&&c.status==='cancelado') return;
+    (c.produtos||[]).forEach(p=>{
+      if(!(p.cobertura||'').startsWith('(nome a definir)')) return;
+      const cod=_codigoDoProduto(p.cobertura)||'?';
+      const m=mapa[cod]||(mapa[cod]={codigo:cod,qtd:0,clientes:new Set(),sugestao:''});
+      m.qtd++; m.clientes.add(c.nome||'(sem nome)');
+    });
+  });
+  Object.values(mapa).forEach(m=>{
+    // Se a lista interna já conhece o nome desse código, vem preenchido
+    const item=SEGUROS_LIST.find(s=>!s.startsWith('(nome a definir)')&&s.trimEnd().endsWith(m.codigo));
+    if(item) m.sugestao=item.replace(new RegExp('\\s*'+m.codigo+'\\s*$'),'').trim();
+  });
+  return Object.values(mapa).sort((a,b)=>a.codigo.localeCompare(b.codigo));
+}
+function abrirCorrigirNomesProdutos(){
+  const lista=_produtosSemNome(false);
+  if(!lista.length){ showToast('Nenhum produto sem nome 🎉','success'); return; }
+  document.getElementById('prodNomesOverlay')?.remove();
+  const ov=document.createElement('div');
+  ov.className='meta-modal-overlay';
+  ov.id='prodNomesOverlay';
+  ov.addEventListener('click',e=>{ if(e.target===ov) ov.remove(); });
+  const linhas=lista.map(m=>{
+    const nomes=[...m.clientes];
+    const exemplo=nomes.slice(0,3).join(', ')+(nomes.length>3?` e mais ${nomes.length-3}`:'');
+    return `<tr>
+      <td style="white-space:nowrap;"><strong>${esc(m.codigo)}</strong></td>
+      <td style="font-size:.82rem;">${m.qtd} produto${m.qtd>1?'s':''} em ${nomes.length} cliente${nomes.length>1?'s':''}<div class="muted" style="font-size:.76rem;">${esc(exemplo)}</div></td>
+      <td><input type="text" class="pn-inp" data-cod="${esc(m.codigo)}" value="${esc(m.sugestao)}" placeholder="Nome do produto" style="width:100%;min-width:200px;"></td>
+    </tr>`;
+  }).join('');
+  ov.innerHTML=`
+    <div class="meta-modal" style="max-width:700px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+        <h2 style="margin:0;font-size:1.05rem;">🔄 Corrigir nomes de produtos</h2>
+        <button class="icon-btn" onclick="document.getElementById('prodNomesOverlay').remove()">✕</button>
+      </div>
+      <div class="muted" style="font-size:.84rem;margin-bottom:10px;">Digite o nome de cada código. Ao salvar, o nome é aplicado em <strong>todos os clientes</strong> que têm esse código. Os que ficarem em branco continuam como estão.</div>
+      <div id="prodNomesBody" style="max-height:55vh;overflow:auto;">
+        <table><thead><tr><th>Código</th><th>Onde aparece</th><th>Nome do produto</th></tr></thead><tbody>${linhas}</tbody></table>
+      </div>
+      <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;">
+        <button class="btn" onclick="document.getElementById('prodNomesOverlay').remove()">Cancelar</button>
+        <button class="btn btn-primary" id="prodNomesSalvar" onclick="salvarNomesProdutos()">💾 Salvar nomes</button>
+      </div>
+    </div>`;
+  document.body.appendChild(ov);
+}
+async function salvarNomesProdutos(){
+  const mapa={};
+  document.querySelectorAll('#prodNomesOverlay .pn-inp').forEach(i=>{ const n=i.value.trim(); if(n) mapa[i.dataset.cod]=n; });
+  const codigos=Object.keys(mapa);
+  if(!codigos.length){ showToast('Preencha pelo menos um nome','error'); return; }
+  const novoNome=cod=>new RegExp('\\b'+cod+'\\s*$').test(mapa[cod])?mapa[cod]:`${mapa[cod]} ${cod}`;
+  const fix=txt=>{
+    if(!(txt||'').startsWith('(nome a definir)')) return txt;
+    const cod=_codigoDoProduto(txt);
+    return (cod&&mapa[cod])?novoNome(cod):txt;
+  };
+  const updates=[]; let nProd=0;
+  (state.clients||[]).forEach(c=>{
+    const upd={};
+    if(Array.isArray(c.produtos)){
+      let ch=false;
+      const np=c.produtos.map(p=>{ const nc=fix(p.cobertura); if(nc!==p.cobertura){ ch=true; nProd++; return {...p,cobertura:nc}; } return p; });
+      if(ch) upd.produtos=np;
+    }
+    const pl=fix(c.plano);
+    if(pl!==c.plano) upd.plano=pl;
+    if(Array.isArray(c.coberturas)){
+      let ch=false;
+      const nc=c.coberturas.map(cb=>{ const x=fix(cb.plano); if(x!==cb.plano){ ch=true; return {...cb,plano:x}; } return cb; });
+      if(ch) upd.coberturas=nc;
+    }
+    if(Object.keys(upd).length) updates.push({id:c.id,upd});
+  });
+  if(!updates.length){ showToast('Nenhum cliente precisou de alteração','error'); return; }
+  const btn=document.getElementById('prodNomesSalvar');
+  if(btn){ btn.disabled=true; btn.textContent='Salvando…'; }
+  try{
+    for(let i=0;i<updates.length;i+=400){
+      const batch=db.batch();
+      updates.slice(i,i+400).forEach(({id,upd})=>batch.update(db.collection('clients').doc(id),upd));
+      await batch.commit();
+    }
+  }catch(err){
+    alert('Erro ao salvar: '+err.message);
+    if(btn){ btn.disabled=false; btn.textContent='💾 Salvar nomes'; }
+    return;
+  }
+  // Atualiza a lista interna nesta sessão (autocompletar do cadastro e importações)
+  codigos.forEach(cod=>{
+    const idx=SEGUROS_LIST.findIndex(s=>s.startsWith('(nome a definir)')&&s.trimEnd().endsWith(cod));
+    if(idx>=0) SEGUROS_LIST[idx]=novoNome(cod);
+  });
+  const texto=codigos.map(c=>`${c} = ${mapa[c]}`).join('\n');
+  const body=document.querySelector('#prodNomesOverlay .meta-modal');
+  if(body) body.innerHTML=`
+    <h2 style="margin:0 0 8px;font-size:1.05rem;">✅ Nomes aplicados</h2>
+    <p style="font-size:.9rem;">${nProd} produto${nProd!==1?'s':''} renomeado${nProd!==1?'s':''} em ${updates.length} cliente${updates.length!==1?'s':''}.</p>
+    <div class="muted" style="font-size:.82rem;margin-bottom:6px;">Para que as <strong>próximas importações</strong> já reconheçam esses nomes sozinhas, me envie este texto (o sistema precisa de uma atualização no código para isso):</div>
+    <textarea readonly style="width:100%;height:120px;font-family:monospace;font-size:.82rem;" onclick="this.select()">${esc(texto)}</textarea>
+    <div style="display:flex;justify-content:flex-end;margin-top:10px;"><button class="btn btn-primary" onclick="document.getElementById('prodNomesOverlay').remove()">Fechar</button></div>`;
+}
 function renderPendencias(){
   const statsEl=document.getElementById('pendenciasStats');
   const listEl=document.getElementById('pendenciasList');
   if(!statsEl || !listEl) return;
   const activeClients=state.clients.filter(c=>c.status!=='cancelado');
   const withIssues=activeClients.map(c=>({c,issues:getClientPendencias(c)})).filter(x=>x.issues.length>0);
-  const produtosSemNomeSet=new Set();
-  activeClients.forEach(c=>(c.produtos||[]).forEach(p=>{ if((p.cobertura||'').startsWith('(nome a definir)')) produtosSemNomeSet.add(p.numero); }));
+  const semNomeQtd=_produtosSemNome(true).length; // códigos de produto ainda sem nome
   statsEl.innerHTML=`
     <div class="card"><div class="label">Clientes com dados incompletos</div><div class="value">${withIssues.length}</div></div>
     <div class="card"><div class="label">Total de clientes</div><div class="value">${activeClients.length}</div></div>
-    <div class="card clickable" onclick="migrarNomesProdutos()" title="Clique para corrigir automaticamente" style="${produtosSemNomeSet.size>0?'border-color:var(--amber);cursor:pointer;':''}}">
+    <div class="card clickable" onclick="abrirCorrigirNomesProdutos()" title="Clique para definir os nomes" style="${semNomeQtd>0?'border-color:var(--amber);cursor:pointer;':''}">
       <div class="label">Produtos sem nome definido</div>
-      <div class="value">${produtosSemNomeSet.size}</div>
-      ${produtosSemNomeSet.size>0?'<div style="font-size:11px;color:var(--amber);margin-top:4px;">▶ Clique para corrigir</div>':''}
+      <div class="value">${semNomeQtd}</div>
+      ${semNomeQtd>0?'<div style="font-size:11px;color:var(--amber);margin-top:4px;">▶ Clique para corrigir</div>':''}
     </div>
   `;
   if(withIssues.length===0){
